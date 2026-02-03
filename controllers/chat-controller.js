@@ -4,7 +4,7 @@ import config from '../config/config.js';
 import conex from '../database/db.js';
 
 export const verifyWebhook = (req, res) => {
-    const VERIFY_TOKEN = config.tokenMeta;
+    const VERIFY_TOKEN = config.token;
     let mode = req.query["hub.mode"]
     let token = req.query["hub.verify_token"]
     let challenge = req.query["hub.challenge"]
@@ -22,8 +22,7 @@ export const verifyWebhook = (req, res) => {
 export const receiveWebhook = (req, res) => {
     console.log("RECIBIENDO RESPUESTA POR POST ===== ")
     let request = JSON.stringify(req.body, null, 2);
-    // console.log(request);
-    let typeMessage, to, from, fromName, internalId, statusmsg;
+    let typeMessage, to, from, fromName, wam_id, statusmsg;
 
     //Validar si el mensaje es solo para notificar un estatus
     if (req.body.entry[0].changes[0].value?.statuses) {
@@ -37,19 +36,19 @@ export const receiveWebhook = (req, res) => {
         to = req.body.entry[0].changes[0].value.metadata.display_phone_number;
         from = req.body.entry[0].changes[0].value.messages[0].from;
         fromName = req.body.entry[0].changes[0].value.contacts[0].profile.name;
-        internalId = req.body.entry[0].changes[0].value.messages[0].id;
+        wam_id = req.body.entry[0].changes[0].value.messages[0].id;
     }
 
     let msg = "", getUrl = "", cliente = "", idMedia = "", numRecepcion = "", statusMsg = "", mediaType = "", filename = "", typeMedia = "";
-    let direccion = 0, chatId = 0, mensajeId = 0;
+    let posicion = 0, chatId = 0, mensajeId = 0;
     fromName = fromName != undefined || fromName != "" ? fromName : ".";
 
     if (fromName != "") {
-        direccion = 0
+        posicion = 0
         cliente = "whatsapp:+" + from
         numRecepcion = 'whatsapp:+' + to
     } else {
-        direccion = 1
+        posicion = 1
         cliente = "whatsapp:+" + to
         numRecepcion = 'whatsapp:+' + from
     }
@@ -126,8 +125,8 @@ export const receiveWebhook = (req, res) => {
     function validarMsgExist() {
         console.log("validando mensaje BD")
         conex.query(
-            'SELECT id FROM chat_mensaje ' +
-            'WHERE `externalId` = "' + internalId + '" ',
+            'SELECT chat_mensaje_id FROM chat_mensaje ' +
+            'WHERE `wam_id` = "' + wam_id + '" ',
             (error, result, fiesl) => {
                 console.log("Respuesta de select chat_mensaje => " + result)
                 if (error) {
@@ -153,7 +152,7 @@ export const receiveWebhook = (req, res) => {
     function validarChatExist() {
         console.log("validando chat BD")
         conex.query(
-            'SELECT id FROM chat ' +
+            'SELECT chat_id FROM chat ' +
             'WHERE (`from` = "whatsapp:+' + from + '" AND `to` = "whatsapp:+52' + to + '") OR (`from` = "whatsapp:+52' + to + '" AND `to` = "whatsapp:+' + from + '")',
             (error, result, fiesl) => {
                 console.log("Validando respuesta chat => " + result);
@@ -168,7 +167,7 @@ export const receiveWebhook = (req, res) => {
 
                     } else {
                         let id = JSON.parse(JSON.stringify(result));
-                        chatId = id[0].id
+                        chatId = id[0].chat_id
                         // Si el chat ya existe entonces solo se hace el Insert en mensaje
                         console.log("validando mensaje")
                         validarMsgExist();
@@ -183,8 +182,8 @@ export const receiveWebhook = (req, res) => {
     function insertChat() {
         let plataforma = "whatsapp";
         conex.query(
-            'INSERT INTO chat(canal, nombre, externalId, source, creado, `from`, `to`, cliente, numRecepcion, leido, lastMessage)' +
-            'VALUES((SELECT id FROM canal WHERE numero = "whatsapp:+52' + to + '"), "' + fromName + '", NULL, NULL, NOW(), "whatsapp:+' + from + '", "whatsapp:+52' + to + '", "' + cliente + '", "' + numRecepcion + '", 0 , NOW())',
+            'INSERT INTO chat(ruta, nombre, wam_id, `from`, `to`, leido, fecha_creado)' +
+            'VALUES((SELECT ruta_id FROM rutas WHERE numero = "whatsapp:+52' + to + '"), "' + fromName + '", "' + wam_id + '", "whatsapp:+' + from + '", "whatsapp:+52' + to + '", 0, NOW())',
             (error, result) => {
                 if (error) {
                     console.log(error)
@@ -201,8 +200,8 @@ export const receiveWebhook = (req, res) => {
 
     function updateMensaje() {
         conex.query(
-            'UPDATE chat_mensaje SET status = "' + statusMsg + '"' +
-            'WHERE `externalId` = "' + internalId + '" ',
+            'UPDATE chat_mensaje SET estatus = "' + statusMsg + '"' +
+            'WHERE `wam_id` = "' + wam_id + '" ',
             (error, result) => {
                 console.log("chat_mensaje actualizado => " + result)
                 if (error) {
@@ -210,7 +209,7 @@ export const receiveWebhook = (req, res) => {
                     throw error;
                 } else {
                     console.log(result);
-                    // chatId = result.insertId
+                    chatId = result.insertId
 
                 }
             }
@@ -220,11 +219,10 @@ export const receiveWebhook = (req, res) => {
     // ##Paso 5
     function insertMensaje() {
         //   Insert en chat_mensaje
-        filename = filename + "." + typeMedia;
-        console.log("insertando mensaje BD")
+        filename = filename ? filename + "." + typeMedia : "";
         conex.query(
-            'INSERT INTO chat_mensaje (chat, externalId, direccion, texto, leido, fecha, mediaType, media) ' +
-            'VALUES (' + chatId + ', "' + internalId + '", ' + direccion + ', "' + msg + '", 0, NOW(), "' + mediaType + '", "' + filename + '")',
+            'INSERT INTO chat_mensaje (chat_id, wam_id, posicion, texto, tipo_archivo, nombre_archivo, fecha_creacion) ' +
+            'VALUES (' + chatId + ', "' + wam_id + '", ' + posicion + ', "' + msg + '", "' + mediaType + '", "' + filename + '", NOW())',
             (error, result) => {
                 if (error) {
                     console.log(error)
@@ -238,7 +236,6 @@ export const receiveWebhook = (req, res) => {
 
     // ##Paso 2
     async function descargarArchivo(url) {
-        console.log(" token meta " + config.tokenMeta)
         let resp = "";
         filename = `ME-WA-BU-` + generarRandomString(28);
         console.log(filename);
@@ -246,7 +243,7 @@ export const receiveWebhook = (req, res) => {
             method: 'get',
             url: url,
             headers: {
-                'Authorization': 'Bearer ' + config.tokenMeta
+                'Authorization': 'Bearer ' + config.token
             },
             responseType: 'arraybuffer'
         };
@@ -273,7 +270,7 @@ export const receiveWebhook = (req, res) => {
             method: 'get',
             url: 'https://graph.facebook.com/v14.0/' + idMedia,
             headers: {
-                'Authorization': 'Bearer ' + config.tokenMeta,
+                'Authorization': 'Bearer ' + config.token,
                 'User-Agent': 'PostmanRuntime/7.29.0'
             },
         };
